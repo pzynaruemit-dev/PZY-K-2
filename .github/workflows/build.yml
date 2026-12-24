@@ -1,0 +1,71 @@
+name: Build one PZY mod JAR
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'PZY-Killerender-0.1.0-alpha-SOURCE.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile PZY Killerender 0.1 Alpha
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract PZY source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$GITHUB_WORKSPACE/PZY-Killerender-0.1.0-alpha-SOURCE.zip"
+          test -f "$ZIP" || { echo '::error::SOURCE.zip is missing from repository root.'; exit 1; }
+          ROOT="$RUNNER_TEMP/pzy-killerender"
+          mkdir -p "$ROOT"
+          unzip -q "$ZIP" -d "$ROOT"
+          test -f "$ROOT/settings.gradle" || { echo '::error::settings.gradle is missing from SOURCE.zip'; exit 1; }
+          test -f "$ROOT/build.gradle" || { echo '::error::build.gradle is missing from SOURCE.zip'; exit 1; }
+          test -f "$ROOT/gradle.properties" || { echo '::error::gradle.properties is missing from SOURCE.zip'; exit 1; }
+          test -f "$ROOT/gradle/wrapper/gradle-wrapper.jar" || { echo '::error::Gradle wrapper JAR is missing'; exit 1; }
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "PZY source extracted to $ROOT"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          # No Gradle cache scan: source is extracted from ZIP before Java setup.
+
+      - name: Compile and verify project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_ROOT"
+          chmod +x ./gradlew
+          ./gradlew --version
+          ./gradlew clean build --no-daemon --stacktrace
+          JAR="$PROJECT_ROOT/build/libs/pzy-killerender-0.1.0-alpha.jar"
+          test -f "$JAR" || { echo '::error::Remapped installable JAR was not produced'; find build/libs -maxdepth 1 -type f -printf '%f %s bytes\\n' || true; exit 1; }
+          jar tf "$JAR" | grep -q 'fabric.mod.json'
+          jar tf "$JAR" | grep -q 'assets/pzy_killerender/icon.png'
+          jar tf "$JAR" | grep -q 'dev/pzy/killerender/PzyKillerenderClient.class'
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$JAR" "$GITHUB_WORKSPACE/dist/PZY-Killerender-0.1.0-alpha.jar"
+          COUNT="$(find "$GITHUB_WORKSPACE/dist" -maxdepth 1 -type f -name '*.jar' | wc -l)"
+          test "$COUNT" -eq 1
+          echo 'Verified one installable PZY JAR.'
+
+      - name: Upload the single installable JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: PZY-Killerender-0.1.0-alpha-JAR
+          path: dist/PZY-Killerender-0.1.0-alpha.jar
+          if-no-files-found: error
+          retention-days: 30
